@@ -1,10 +1,12 @@
 const supported = [
 	{
-		ext: ["m3u8"],
+		ext: ["m3u8", "m3u"],
 		ct: [
 			"application/x-mpegurl",
 			"application/vnd.apple.mpegurl",
-			"audio/vnd.apple.mpegurl"
+			"audio/vnd.apple.mpegurl",
+			"audio/x-mpegurl",
+			"audio/mpegurl"
 		],
 		type: "HLS",
 		category: "stream"

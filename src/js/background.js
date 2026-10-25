@@ -18,12 +18,25 @@ import iconDarkEnabled96 from "../img/icon-dark-enabled-96.png";
 // firefox/chrome
 chrome.browserAction = chrome.browserAction || chrome.action;
 
+// registered at top level so the event page catches the click that wakes it
+chrome.browserAction.onClicked.addListener(
+	(tab, OnClickData) => {
+		if (OnClickData?.button !== 1) return;
+		// the build renames popup.html (popup.<hash>.html), so read it from the manifest
+		const manifest = chrome.runtime.getManifest();
+		const popup = (manifest.browser_action || manifest.action)?.default_popup;
+		// firefox returns it as a full moz-extension:// url, chrome as a bare path
+		chrome.tabs.create({ url: new URL(popup, chrome.runtime.getURL("/")).href });
+	}
+);
+
 const _ = chrome.i18n.getMessage;
 
 const CLEAR_STORAGE = false;
 
 const queue = [];
 const allRequestDetails = [];
+const pendingRequestHeaders = new Map();
 let urlStorage = [];
 let urlStorageRestore = [];
 let requestTimeoutId = -1;
@@ -50,7 +63,8 @@ let webTitlesBrandingRM;
 const customSupported = { ext: [], ct: [], type: "CUSTOM", category: "custom" };
 const isChrome = chrome.runtime.getURL("").startsWith("chrome-extension://");
 const isDarkMode = () =>
-	window.matchMedia("(prefers-color-scheme: dark)").matches;
+	typeof window !== "undefined" &&
+	window.matchMedia?.("(prefers-color-scheme: dark)").matches;
 
 const updateVars = async () => {
 	// the web storage api crashes the entire browser sometimes so I have to resort to this nonsense
@@ -79,17 +93,17 @@ const updateIcons = () => {
 	if (disablePref !== true)
 		chrome.browserAction.setIcon({
 			path: {
-				16: isDarkMode ? iconDarkEnabled16 : iconLightEnabled16,
-				48: isDarkMode ? iconDarkEnabled48 : iconLightEnabled48,
-				96: isDarkMode ? iconDarkEnabled96 : iconLightEnabled96
+				16: isDarkMode() ? iconLightEnabled16 : iconDarkEnabled16,
+				48: isDarkMode() ? iconLightEnabled48 : iconDarkEnabled48,
+				96: isDarkMode() ? iconLightEnabled96 : iconDarkEnabled96
 			}
 		});
 	else
 		chrome.browserAction.setIcon({
 			path: {
-				16: isDarkMode ? iconDark16 : iconLight16,
-				48: isDarkMode ? iconDark48 : iconLight48,
-				96: isDarkMode ? iconDark96 : iconLight96
+				16: isDarkMode() ? iconLight16 : iconDark16,
+				48: isDarkMode() ? iconLight48 : iconDark48,
+				96: isDarkMode() ? iconLight96 : iconDark96
 			}
 		});
 };
@@ -129,21 +143,61 @@ const init = async () => {
 	chrome.browserAction.setBadgeBackgroundColor({ color: "green" });
 	chrome.browserAction.setBadgeText({ text: "" });
 
-	chrome.browserAction.onClicked.addListener(
-		(tab, OnClickData) =>
-			OnClickData?.button === 1 && chrome.tabs.create({ url: "/popup.html" })
-	);
-
 	await updateVars();
 };
 
 const getTabData = async (tab) =>
 	new Promise((resolve) => chrome.tabs.get(tab, (data) => resolve(data)));
 
+// requests made by a page's service worker have no tab, so match one by origin
+const findTabForRequest = async (requestDetails) => {
+	const source =
+		requestDetails.documentUrl ||
+		requestDetails.originUrl ||
+		requestDetails.initiator;
+	if (!source) return -1;
+
+	let origin;
+	try {
+		origin = new URL(source).origin;
+	} catch {
+		return -1;
+	}
+
+	const tabs = await new Promise((resolve) =>
+		chrome.tabs.query({}, (data) => resolve(data || []))
+	);
+	const matching = tabs.filter((t) => {
+		// stay within the request's browsing context (private window, container)
+		// tabs only expose cookieStoreId with the cookies permission (firefox)
+		if (
+			requestDetails.cookieStoreId !== undefined &&
+			t.cookieStoreId !== requestDetails.cookieStoreId
+		)
+			return false;
+		if (
+			requestDetails.incognito !== undefined &&
+			t.incognito !== requestDetails.incognito
+		)
+			return false;
+		try {
+			return new URL(t.url).origin === origin;
+		} catch {
+			return false;
+		}
+	});
+	// context unknown and ambiguous: don't risk mixing private and normal data
+	if (
+		requestDetails.cookieStoreId === undefined &&
+		requestDetails.incognito === undefined &&
+		new Set(matching.map((t) => t.incognito)).size > 1
+	)
+		return -1;
+	return (matching.find((t) => t.active) || matching[0])?.id ?? -1;
+};
+
 const urlValidator = (e, requestDetails, headerSize, headerCt) => {
 	if (!e) return false;
-
-	if (requestDetails.tabId === -1) return false;
 
 	const isExistingUrl = urlStorage.find((u) => u.url === requestDetails.url);
 	if (
@@ -192,7 +246,8 @@ const urlFilter = (requestDetails) => {
 	let ext;
 	let head;
 
-	const url = new URL(requestDetails.url).pathname.toLowerCase();
+	const urlObj = new URL(requestDetails.url);
+	const url = urlObj.pathname.toLowerCase();
 	// check file extension and see if the url matches
 	ext =
 		customExtPref &&
@@ -202,7 +257,6 @@ const urlFilter = (requestDetails) => {
 		ext = supported.find((f) =>
 			f.ext?.some((fe) => url.toLowerCase().includes("." + fe))
 		);
-
 	// depends which listener caught it
 	requestDetails.headers =
 		requestDetails.responseHeaders || requestDetails.requestHeaders;
@@ -220,8 +274,51 @@ const urlFilter = (requestDetails) => {
 			customSupported;
 		if (!head)
 			head = supported.find((f) =>
-				f.ct?.some((fe) => headerCt.value.toLowerCase() === fe.toLowerCase())
+				f.ct?.some(
+					(fe) =>
+						headerCt.value.split(";")[0].trim().toLowerCase() ===
+						fe.toLowerCase()
+				)
 			);
+	}
+
+	// manifests passed in the query string (e.g. ?file=x.m3u8): a parameter
+	// value has to end in a manifest extension, and it's only judged once the
+	// response shows a text content type (segments are binary)
+	const queryExt = supported.find(
+		(f) =>
+			f.category === "stream" &&
+			[...urlObj.searchParams.values()].some((v) => {
+				const value = v.toLowerCase().split(/[?#]/)[0];
+				return f.ext?.some((fe) => value.endsWith("." + fe));
+			})
+	);
+	if (!ext && queryExt) {
+		if (requestDetails.requestHeaders && !head) {
+			// keep request headers (cookie, referer, user agent) for the response
+			pendingRequestHeaders.set(
+				requestDetails.requestId,
+				requestDetails.requestHeaders
+			);
+			if (pendingRequestHeaders.size > 200)
+				pendingRequestHeaders.delete(
+					pendingRequestHeaders.keys().next().value
+				);
+		} else if (requestDetails.responseHeaders) {
+			const queryCt = headerCt?.value?.split(";")[0].trim().toLowerCase();
+			if (
+				!head &&
+				(!queryCt ||
+					["text/plain", "application/xml", "text/xml"].includes(queryCt))
+			)
+				ext = queryExt;
+			if (head || ext)
+				requestDetails.headers = [
+					...(pendingRequestHeaders.get(requestDetails.requestId) || []),
+					...requestDetails.headers
+				];
+			pendingRequestHeaders.delete(requestDetails.requestId);
+		}
 	}
 
 	const headerSize = requestDetails.headers?.find(
@@ -252,6 +349,15 @@ const addURL = async (requestDetails) => {
 		: urlPath;
 
 	const { hostname } = url;
+
+	if (requestDetails.tabId === -1) {
+		requestDetails.tabId = await findTabForRequest(requestDetails);
+		if (requestDetails.tabId === -1) {
+			const queueIndex = queue.indexOf(requestDetails.requestId);
+			if (queueIndex !== -1) queue.splice(queueIndex, 1);
+			return;
+		}
+	}
 
 	const tabData = await getTabData(requestDetails.tabId);
 
@@ -318,7 +424,10 @@ const addURL = async (requestDetails) => {
 
 		allRequestDetails
 			.map((d) => d.requestId)
-			.forEach((id) => queue.splice(queue.indexOf(id, 1))); // remove all batched requests from queue
+			.forEach((id) => {
+				const queueIndex = queue.indexOf(id);
+				if (queueIndex !== -1) queue.splice(queueIndex, 1);
+			}); // remove all batched requests from queue
 
 		if (
 			!notifDetectPref &&

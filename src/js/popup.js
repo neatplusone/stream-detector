@@ -181,6 +181,8 @@ const copyURL = async (info) => {
 				else if (fileMethod === "ytdlp")
 					code += ` --user-agent "${headerUserAgent}"`;
 				else if (fileMethod === "hlsdl") code += ` -u "${headerUserAgent}"`;
+				else if (fileMethod === "mpv")
+					code += ` --user-agent="${headerUserAgent}"`;
 				else if (fileMethod === "nm3u8dl")
 					code += ` --header "User-Agent: ${headerUserAgent}"`;
 				else if (fileMethod.startsWith("user"))
@@ -200,6 +202,8 @@ const copyURL = async (info) => {
 				else if (fileMethod === "ytdlp")
 					code += ` --add-header "Cookie:${headerCookie}"`;
 				else if (fileMethod === "hlsdl") code += ` -h "Cookie:${headerCookie}"`;
+				else if (fileMethod === "mpv")
+					code += ` --http-header-fields-append="Cookie: ${headerCookie}"`;
 				else if (fileMethod === "nm3u8dl")
 					code += ` --header "Cookie: ${headerCookie}"`;
 				else if (fileMethod.startsWith("user"))
