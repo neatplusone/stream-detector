@@ -65,6 +65,22 @@ const downloadURL = (file) => {
 	);
 };
 
+const writeClipboard = (text) => {
+	if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text);
+	else {
+		// old copying method for compatibility purposes
+		const copyText = document.createElement("textarea");
+		copyText.style.position = "absolute";
+		copyText.style.left = "-5454px";
+		copyText.style.top = "-5454px";
+		document.body.appendChild(copyText);
+		copyText.value = text;
+		copyText.select();
+		document.execCommand("copy");
+		document.body.removeChild(copyText);
+	}
+};
+
 const copyURL = async (info) => {
 	const list = { urls: [], filenames: [], methodIncomp: false };
 	for (const e of info) {
@@ -107,6 +123,10 @@ const copyURL = async (info) => {
 				(await getStorage("multithreadAmount"))
 			)
 				code += ` -N ${await getStorage("multithreadAmount")}`;
+
+			// yt-dlp refuses unusual extensions (e.g. .php) since 2024.07.01
+			if (await getStorage("ytdlpUnsafeExtPref"))
+				code += " --compat-options allow-unsafe-ext";
 
 			if (
 				(await getStorage("downloaderPref")) &&
@@ -344,20 +364,7 @@ const copyURL = async (info) => {
 	}
 
 	try {
-		if (navigator.clipboard?.writeText)
-			navigator.clipboard.writeText(list.urls.join(newline));
-		else {
-			// old copying method for compatibility purposes
-			const copyText = document.createElement("textarea");
-			copyText.style.position = "absolute";
-			copyText.style.left = "-5454px";
-			copyText.style.top = "-5454px";
-			document.body.appendChild(copyText);
-			copyText.value = list.urls.join(newline);
-			copyText.select();
-			document.execCommand("copy");
-			document.body.removeChild(copyText);
-		}
+		writeClipboard(list.urls.join(newline));
 		if ((await getStorage("notifPref")) === false) {
 			chrome.notifications.create("copy", {
 				type: "basic",
@@ -447,9 +454,13 @@ const createList = async () => {
 
 			const urlCell = document.createElement("td");
 			urlCell.className = "urlCell";
+			// no href, so clicking (middle, ctrl, drag) can never open the page
 			const urlHref = document.createElement("a");
 			urlHref.textContent = requestDetails.filename;
-			urlHref.href = requestDetails.url;
+			urlHref.tabIndex = 0;
+			urlHref.onkeydown = (e) => {
+				if (e.key === "Enter") handleURL(requestDetails);
+			};
 			urlCell.onclick = (e) => {
 				e.preventDefault();
 				handleURL(requestDetails);
@@ -488,15 +499,45 @@ const createList = async () => {
 						? requestDetails.tabData.title
 						: requestDetails.hostname;
 				sourceCell.title =
-					requestDetails.documentUrl ||
-					requestDetails.originUrl ||
-					requestDetails.initiator ||
-					requestDetails.tabData.url;
+					(requestDetails.documentUrl ||
+						requestDetails.originUrl ||
+						requestDetails.initiator ||
+						requestDetails.tabData.url) +
+					"\n" +
+					_("copyTitleTooltip");
+				sourceCell.className = "sourceCell";
+				const sourceText = sourceCell.textContent;
+				sourceCell.onclick = () => {
+					writeClipboard(requestDetails.tabData?.title || sourceText);
+					sourceCell.textContent = _("copiedLabel");
+					setTimeout(() => (sourceCell.textContent = sourceText), 1000);
+				};
 				row.appendChild(sourceCell);
 
 				const timestampCell = document.createElement("td");
 				timestampCell.textContent = getTimestamp(requestDetails.timeStamp);
 				row.appendChild(timestampCell);
+
+				const actionsCell = document.createElement("td");
+				actionsCell.className = "actionsCell";
+				const openButton = document.createElement("a");
+				openButton.textContent = "🔗";
+				openButton.href = "";
+				openButton.title = _("openUrlTooltip");
+				openButton.onclick = (e) => {
+					e.preventDefault();
+					chrome.tabs.create({ url: requestDetails.url });
+				};
+				const copyButton = document.createElement("a");
+				copyButton.textContent = "📋";
+				copyButton.href = "";
+				copyButton.title = _("copyCommandTooltip");
+				copyButton.onclick = (e) => {
+					e.preventDefault();
+					copyURL([requestDetails]);
+				};
+				actionsCell.append(openButton, copyButton);
+				row.appendChild(actionsCell);
 			}
 
 			const deleteCell = document.createElement("td");

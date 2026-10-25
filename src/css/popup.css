@@ -90,6 +90,19 @@ a {
 	color: inherit;
 }
 
+.urlCell a {
+	text-decoration: underline;
+}
+
+.sourceCell {
+	cursor: copy;
+}
+
+.actionsCell a {
+	text-decoration: none;
+	margin: auto 0.2em;
+}
+
 #clearFilterInput {
 	text-decoration: none;
 }

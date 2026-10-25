@@ -26,6 +26,7 @@ const defaults = {
 	downloaderPref: false,
 	multithreadPref: true,
 	multithreadAmount: "4",
+	ytdlpUnsafeExtPref: false,
 	proxyPref: false,
 	customCommandPref: false,
 	customCommand: "",

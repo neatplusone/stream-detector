@@ -119,6 +119,24 @@
 	"manifestTip": {
 		"message": "This is the main purpose of the addon. Disable if you want to e.g. only capture files directly or use custom file extensions/content types."
 	},
+	"ytdlpUnsafeExtPref": {
+		"message": "Allow unusual file extensions in yt-dlp (e.g. .php)"
+	},
+	"popupActions": {
+		"message": "Actions"
+	},
+	"openUrlTooltip": {
+		"message": "Open URL in a new tab"
+	},
+	"copyCommandTooltip": {
+		"message": "Copy as command"
+	},
+	"copyTitleTooltip": {
+		"message": "Click to copy the title."
+	},
+	"copiedLabel": {
+		"message": "Copied!"
+	},
 	"multithreadPref": {
 		"message": "Download multiple concurrent fragments in yt-dlp"
 	},
